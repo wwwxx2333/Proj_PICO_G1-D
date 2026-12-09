@@ -9,7 +9,7 @@
 开源地址：`https://github.com/wwwxx2333/Proj_PICO_G1-D`。
 G1-D上PC2地址：`/home/unitree/Proj/Proj_PICO_G1-D`。
 
-日常使用可先看第 3～5 节；维护代码看第 6～8 节；使用采集数据看第 9～13 节。首次配置环境见第 2 节，异常处理见第 14 节。
+日常使用可先看第 3～5 节；维护代码看第 6～8 节；使用采集数据看第 9～13 节。首次配置环境见第 2 节，异常处理见第 14 节，移交普通采集账号见第 15 节。
 
 ## 1. 设备组件
 
@@ -18,7 +18,7 @@ G1-D上PC2地址：`/home/unitree/Proj/Proj_PICO_G1-D`。
 | PICO 4 Ultra | 浏览器显示机器人头部画面；发送头显、两个手柄位姿和按钮/摇杆数据 | 与 PC2 在同一 Wi-Fi |
 | G1-D（PC2） | 运行 TeleVuer、Python 控制、IK、C++ 桥、独立录制与日志进程 | 已使用的无线地址 `192.168.1.118`；内部 eth0 为 `192.168.123.164` |
 | G1-D（PC1） | 机器人内部控制服务，接收 SDK/DDS 控制请求，提供底盘、关节等反馈 | 通过 PC2 内部 eth0 接入 |
-| TeleImager | 已有相机服务，提供头部和两侧腕部图像 | PC2，原有 `tv` 环境（已在环境中，不用管） |
+| TeleImager | 机器人已有的相机服务，提供头部和两侧腕部图像 | 随机器人开机自动启动，沿用 PC2 原有 `tv` 环境与配置；本项目只连接图像流 |
 | 主机 | 开发、编辑配置、SSH 终端、结束后拉取数据、标注和离线导出 | linux系统，或者windows+WSL |
 
 上述 IP 是本项目当前使用的地址。PC2 的 DHCP 地址变化后，SSH、PICO 页面和 HTTPS 证书都要匹配新地址。日常控制不要求登录 PC1。
@@ -356,6 +356,7 @@ rsync -av --relative \
   assets/g1d/ third_party/unitree_xr/ \
   deploy/build_on_pc2.sh deploy/runtime_logging.sh deploy/prepare_pc2_https.sh \
   deploy/run_pc2_base.sh deploy/run_pc2_arms.sh deploy/record_pc2.sh \
+  deploy/setup_pc2_collector.sh deploy/check_pc2_collector.py \
   "$pc2_host:$pc2_root/"
 ```
 
@@ -410,6 +411,7 @@ rsync -av --relative \
   assets/g1d/ third_party/unitree_xr/ \
   deploy/build_on_pc2.sh deploy/runtime_logging.sh deploy/prepare_pc2_https.sh \
   deploy/run_pc2_base.sh deploy/run_pc2_arms.sh deploy/record_pc2.sh \
+  deploy/setup_pc2_collector.sh deploy/check_pc2_collector.py \
   deps/unitree_sdk2/ deps/televuer/ deps/teleimager/ deps/SOURCE_VERSIONS.txt \
   unitree@192.168.1.118:/home/unitree/Proj/Proj_PICO_G1-D/
 ```
@@ -498,7 +500,7 @@ python -m pip install --upgrade pip 'setuptools>=64' wheel
 
 固定 `params-proto==2.13.2` 是为了兼容 `vuer==0.0.60` 使用的 `Flag`、`PrefixProto` 和 `Proto` 接口。PC2 上的 `params-proto==3.3.0` 已出现 `cannot import name 'Flag'`；Vuer 会隐藏这个底层错误并打印通用的 aiohttp 缺失提示。`pip check` 无法发现这类接口不兼容，因此还需执行下面的实际导入检查。已有环境遇到此错误时，先更新上述约束文件，再运行 `python -m pip install -c .local/install/pip-constraints.txt 'params-proto==2.13.2'`。
 
-接着执行 **2.3.3**，在同一个 `pico_g1d` 环境中安装本地 Python 依赖。新环境独立创建，原有 `tv` 相机服务保持原环境。
+接着执行 **2.3.3**，在同一个 `pico_g1d` 环境中安装本地 Python 依赖。新环境独立创建，机器人原有 `tv` 相机环境与开机启动方式保持不变。
 
 #### 2.3.3 安装本地 Python 依赖并预热 IK
 
@@ -512,7 +514,7 @@ python -m pip check
 
 这里的 `-e` 表示可编辑安装，运行时会读取这两个源码目录。不要在安装后移动或删除它们。本步骤可能从 pip 源下载其声明的 Python 包，但不会从 GitHub 拉取项目源码。
 
-不安装 `teleimager[server]`：新环境只使用 TeleImager 客户端，原有 `tv` 相机服务继续工作。本项目根目录没有用于安装的 `pyproject.toml` / `setup.py`，**不要在项目根目录执行 `pip install -e .`**。
+本步骤只安装 TeleImager 客户端，不安装 `teleimager[server]`，也不创建或修改相机系统服务。机器人相机继续使用原有环境、配置和开机自启方式。本项目根目录没有用于安装的 `pyproject.toml` / `setup.py`，**不要在项目根目录执行 `pip install -e .`**。
 
 检查依赖导入和 IK 预热：
 
@@ -599,21 +601,22 @@ cd /home/unitree/Proj/Proj_PICO_G1-D
 
 保持该 SSH 终端开启。当前启动方式不是后台常驻服务，也不保证关闭 SSH 后仍继续控制。
 
-### 3.2 确认相机服务
+### 3.2 使用机器人已有的相机服务
 
-相机服务独立于本项目，启动 PICO 程序不会自动启动或修复 TeleImager。已配置为 `teleimager.service` 的 PC2 可查看：
+相机由机器人原有启动机制在开机时自动运行，沿用 PC2 原有相机环境和配置。本项目只通过 TeleImager 客户端连接该服务；运行或退出遥操、录制程序均不安装、启动、停止、重启相机服务，也不重载 UVC 驱动。
 
-```bash
-systemctl status teleimager.service --no-pager
-```
+直接按 3.3 选择遥操或录制入口即可。`--camera-only` 只显示已有图像并接收 PICO 输入，不启动相机服务端。启动入口已撤回额外的 30 秒相机预检查，恢复原有客户端连接流程。
 
-如果服务只是停止且配置已经正常，可启动现有服务：
+相机异常时，可在 PC2 只读查看已有服务状态和日志；若机器人原启动机制使用其他服务名称，应查询其实际名称：
 
 ```bash
-sudo systemctl start teleimager.service
+systemctl status teleimager.service --no-pager -l
+sudo journalctl -u teleimager.service -n 60 --no-pager
 ```
 
-不要在已有服务运行时再手工启动第二个 teleimager-server。录制读取 `127.0.0.1:60000` 获取相机配置，按返回配置订阅各路 JPEG；默认流常用 55555/55556/55557，实际以服务配置为准。
+PICO 预览和录制从本机读取图像，配置端口通常为 60000，JPEG 流常用 55555/55556/55557，实际以已有相机服务的配置为准。客户端配置请求超时后可能读取本地缓存，缓存配置和网页可访问都不代表已经收到实时图像。相机实际未出帧时，应处理原有相机服务或设备问题。
+
+若此前安装过旧版项目提供的相机服务，源码回退不会自动恢复 PC2 的 `/etc/systemd/system/` 配置。应依据机器人原有启动配置或已核实的备份恢复系统服务，再清理 PC2 上旧项目的相机启动文件；不能在现有 `ExecStart` 仍引用这些文件时直接删除它们。本项目不提供替换原厂自启服务的安装步骤。
 
 ### 3.3 选择一种入口
 
@@ -814,7 +817,7 @@ record_pc2.sh
         │   └── g1d_hand_bridge right：右 Dex3
         └── episode writer：相机订阅与数据写盘
 
-teleimager.service：机器人原有独立相机服务
+独立 TeleImager 相机服务：由机器人原有机制开机自启，本项目只连接图像流
 ```
 
 嵌套启动脚本共用一份运行日志，不会每层各生成一份。每条 episode 的 writer 结束后会预热下一条 writer，主控进程不因此重启或重新归位。
@@ -1056,7 +1059,8 @@ episode_YYYYMMDD_HHMMSS_xxxxxxxx/
 │   ├── robot/
 │   │   ├── arms.jsonl                双臂 q、腰部状态和反馈时间
 │   │   ├── hands.jsonl               每侧手原始 q/目标/状态与各自时间
-│   │   ├── body.jsonl                立柱反馈、不可用的底盘定位/实测速度字段
+│   │   ├── body.jsonl                立柱反馈；旧的底盘占位字段保持 null
+│   │   ├── base_feedback.jsonl       底盘里程计、定位位姿、SLAM 状态及源时间/坐标系
 │   │   ├── arm_dynamics.jsonl        双臂和腰部 q/dq/tau_est
 │   │   └── hand_dynamics.jsonl       每侧手 q/dq/tau_est、反馈话题
 │   └── operator/pico.jsonl           头显/手柄、摇杆、按钮、使能和运行状态
@@ -1128,11 +1132,37 @@ recording_spool/
 
 `metadata.json` 还保存单调时间与 Unix 时间锚点、源文件/二进制摘要。摘要用于识别版本，不等于保存了全部源码和环境；长期复现仍需保留对应源码版本及依赖。
 
-### 9.4 尚未采集的内容
+### 9.4 底盘反馈采集与验证
 
-当前没有底盘在实验室地图中的全局定位轨迹、实测底盘平面速度、独立深度图、相机曝光时间、触觉或标定后的抓取 TCP。没有将速度指令积分冒充真实轨迹。URDF 归档不含可视化 mesh；立柱两段伸缩映射与工具中心仍需实测标定。
+编译更新后的 AGV 桥后，使用原来的 `record_pc2.sh` 命令即可采集；无需额外启动 ROS 2、探针或安装 Python ROS 包。新增订阅沿用 AGV 桥的内部网卡和 DDS domain 0，只在录制入口提供 `G1D_RECORD_SOCKET` 时启用。L3 仍决定保存哪段任务。
 
-因此，“机器人状态已保存”主要指关节、腰部和立柱等反馈，不能解释为完整的世界坐标轨迹。`task_success` 默认未知；程序正常退出或 L3 保存完成不表示任务成功。
+`observations/robot/base_feedback.jsonl` 每行是 `stream=base_feedback` 的独立快照，`data` 包含：
+
+| 字段 | 来源与含义 |
+|---|---|
+| `odometry` | `rt/agv/odom`：原始 `header`、`child_frame_id`、`position_m[3]`、`orientation_xyzw[4]`、`linear_velocity_m_s[3]`、`angular_velocity_rad_s[3]`、两组 36 元素协方差 |
+| `localization` | `rt/robot_pose`：原始 `header`、位置和四元数；独立于 odometry，不合并坐标系 |
+| `slam_state` | `rt/slamware_ros_sdk_server_node/state`：原始字符串及 PC2 接收时间；消息本身没有源时间戳 |
+| `received_monotonic_s` | 每个来源自己的 PC2 DDS 回调时间，重复快照保留原时间 |
+| `sample_id` | 每个订阅者的本地回调序号，不是相机帧号，也不是机器人硬件序号 |
+| `stamp_progress` | 源时间戳重复、回退和最后变化时间；不能识别“时间戳更新但估计器输出冻结” |
+| `subscriptions` | 订阅初始化结果；订阅成功不等于已经收到数据 |
+
+快照跟随现有 AGV 循环，名义上限约 20 Hz；保存最新状态，不承诺逐包保存所有 DDS 消息。数据报仍使用本机非阻塞录制通道，缺源为 null、非有限数为 null，过期快照保留原数据并标记无效。反馈缺失、时间戳异常或坐标系未知只影响数据质量标记，不触发停机、DISARMED 或重新按 A。
+
+质量判定区分“收到有限数值”与“已知坐标系”：若 `child_frame_id` 为空，速度数值照常保存，`quality.sources.velocity.message_valid` 可为 true，但 `valid=false`、`reason=velocity_frame_unknown`，不会猜填 base_link。`connected` 不等于定位准确，全零协方差不等于零误差；源 ROS 时间戳不直接用于 PC2 单调时间对齐。
+
+`quality/summary.json` 中的 `base_feedback` 汇总各路实际观察到的独立样本数、坐标系、位置/速度范围、非零速度样本数和位置/姿态变化数，便于检查“前进→停止→转向→停止”的新录制。统计去除了同一 `sample_id` 的重复快照；样本数、接收间隔是快照观察结果，不代表全部源消息的精确频率或丢包率。`measured_velocity_verified` 和 `map_frame_transform_verified` 默认 false，运动中收到非零值也不自动完成物理标定。
+
+旧 `actions/body.jsonl` / `observations/robot/body.jsonl` 中的 `base_world_pose`、`base_measured_velocity` 占位字段继续为 null。新反馈以独立文件为准，避免旧训练流程把未验证速度或未知坐标系直接加入原有向量。离线 `export` 增加可选 `base_odometry`、`base_localization`、`base_velocity` 观测，仍按各路 PC2 接收时间因果对齐；原必需观测/动作维度不变。旧 episode 不会被补写或改写。
+
+首次验证按原流程录制一段带静止、前进和转向的任务，结束后等待 `REC SAVED`，退出控制并 fetch 到主机。检查或提供该 episode 的 `observations/robot/base_feedback.jsonl`、`actions/body.jsonl`、`quality/summary.json` 和 `metadata.json`；它们分别用于核对反馈、命令、变化范围和版本。日志仍随原流程保存。
+
+### 9.5 尚未验证或采集的内容
+
+当前可以保存定位输出与里程计报告的速度，但速度的实际传感来源、空的速度坐标系、定位精度以及实验室地图坐标变换仍需验证。尚未采集独立深度图、相机曝光时间、触觉或标定后的抓取 TCP。没有将速度指令积分冒充真实轨迹。URDF 归档不含可视化 mesh；立柱两段伸缩映射与工具中心仍需实测标定。
+
+因此，“机器人状态已保存”不能解释为已经得到完整、准确的世界坐标轨迹。`task_success` 默认未知；程序正常退出或 L3 保存完成不表示任务成功。
 
 <a id="logging"></a>
 
@@ -1326,7 +1356,8 @@ python -m g1d_pico.recording recover "$unfinished" \
 
 | 现象 | 优先检查 |
 |---|---|
-| PICO 8012 页面无法访问 | PC2 无线 IP、同网互通、程序仍运行、证书匹配；以启动打印 URL 为准 |
+| PICO 8012 页面无法访问 | PC2 无线 IP、同网互通、程序仍运行、证书匹配；打印 URL 不代表网页已就绪，先检查本机 HTTPS 响应 |
+| 本机 TCP 能连接 8012，但 TLS 握手超时 | 保留失败实例日志；按下文启用网页子进程调用栈诊断，不能只凭端口监听判断服务正常 |
 | 换 Wi-Fi 后地址改变 | 正常退出后换网，再重新启动；自动备份并更新不匹配的证书，PICO 可能需重新接受证书 |
 | 8012 被占用 | PC2 执行 `ss -ltnp 'sport = :8012'`，识别旧实例并正常退出 |
 | 能看到页面但没有机器人图像 | TeleImager 服务及 60000 配置接口、头部 ZMQ；PICO 能连接不代表相机服务出帧 |
@@ -1350,7 +1381,93 @@ journalctl -u teleimager.service -n 100 --no-pager
 
 保留问题发生的完整 runtime 日志和对应 episode 的 metadata/manifest/quality。默认终端隐藏周期数值不意味着文件里没有它们，也不意味着控制停止。优先依据时间、状态和错误原因定位，避免只按 A 反复尝试。
 
-## 15. 资料与验证边界
+已捕获的一种“启动时好时坏、连接后刷新卡住”故障，是网页子进程首次编码 JPEG 时停在 `PIL.Image.save → preinit → PngImagePlugin → importlib.acquire`。Pillow 保存 JPEG 也会延迟导入 PNG 等插件；如果创建网页子进程时父进程的后台线程尚未完成相关模块导入，子进程可能继承无法释放的导入锁。`g1d_pico/input.py` 现在在父进程、创建网页子进程之前完成一次内存 JPEG 编码，避开这条已捕获的竞态。同步此文件并重启遥操即可应用，不需要重装环境或重新生成证书。启用下方诊断时，应先看到 `WEB IMAGE READY`，再看到 `WEB TRACE enabled`；仍需在 PC2 验证连续启动、首帧显示和网页刷新。
+
+若 `curl -k https://127.0.0.1:8012/` 已连接 TCP，却停在 TLS `Client hello`，可在正常退出上一轮遥操后，在 PC2 使用以下诊断启动方式。已有相机服务保持运行；此命令不发送运动控制：
+
+```bash
+conda activate pico_g1d
+cd /home/unitree/Proj/Proj_PICO_G1-D
+PICO_G1D_WEB_TRACE=1 bash deploy/run_pc2_base.sh --camera-only --full-log
+```
+
+该开关只对本次命令生效。终端出现 `WEB TRACE enabled` 后，网页子进程每 10 秒向完整运行日志输出一次 Python 线程调用栈；健康进程也会输出，所以调用栈中的 `Timeout (0:00:10)!` 是定时诊断提示，本身不表示服务发生超时。复现时保留程序运行至少 10 秒，收集与失败的本机 `curl` 同一时刻的调用栈及启动日志，再按 Ctrl+C 正常退出。不要向未启用信号处理的进程直接发送诊断信号。
+
+这种采样用于区分事件循环等待、图像处理、共享锁或底层库调用中的阻塞；它不改变相机依赖、证书或进程启动方式，也不表示已经修复根因。不设置 `PICO_G1D_WEB_TRACE=1` 时不启用周期采样。
+
+## 15. 移交普通采集账号
+
+本节适用于「只运行采集、查看数据」的交接。建议新建 `collector`，保留 `unitree` 做系统和项目维护。不要共享 `unitree` 的密码，也不要把新用户加入 sudo、docker、lxd 等管理组。相机继续由机器人原有自启服务运行，新账号不需要相机服务管理或重载 UVC 驱动的权限。
+
+| 内容 | collector 权限 |
+|---|---|
+| 项目代码、配置、模型、SDK、已编译桥 | 读取/执行，不可修改 |
+| 已安装的 `pico_g1d` Python 环境 | 读取/执行，不可安装或删除包 |
+| `.local/recording_spool/` | 写入、查看及管理采集数据 |
+| `logs/runtime/` | 写入及轮换运行日志 |
+| `.local/https/` | 自动生成和更新证书 |
+| 控制锁、相机配置缓存、证书备份 | 按程序需要写入 |
+| unitree 家目录的其他普通文件/目录 | 对该账号拒绝访问 |
+| 系统管理 | 不授予 sudo；依赖、Wi-Fi 配置和服务维护仍由管理员负责 |
+
+这是 Linux 普通账号和 ACL 权限配置，适合防止误改项目和管理员文件，**不是「只能看见一个目录」的隔离环境**。新账号仍可使用自己的家目录、临时目录及系统公开资源；也能修改或删除自己管理的采集数据。其他位置的公开文件、符号链接目标按其实际权限访问，不能据此承诺整台机器只有一个可访问目录。[ACL 权限规则](https://man7.org/linux/man-pages/man5/acl.5.html)
+
+### 15.1 管理员在 PC2 执行一次配置
+
+先同步 `deploy/setup_pc2_collector.sh` 和 `deploy/check_pc2_collector.py`。正常结束遥操/录制并等待终端返回；相机服务可以保持运行。以下命令使用 PC2 的 `unitree` 账号，整条配置脚本前不加 sudo：
+
+```bash
+cd /home/unitree/Proj/Proj_PICO_G1-D
+command -v setfacl getfacl
+```
+
+只有缺少上述工具时才安装：
+
+```bash
+sudo apt install -y acl
+```
+
+检查和正式配置：
+
+```bash
+bash deploy/setup_pc2_collector.sh --check collector
+bash deploy/setup_pc2_collector.sh collector
+```
+
+`--check` 不创建账号或更改权限。正式执行会备份现有 ACL/所有者信息，创建普通账号、检查 sudo 策略、设置访问权限，然后以真实新账号检查读写权限、依赖导入和文件锁。检查成功后才提示设置该账号的独立登录密码，最后输出 `COLLECTOR READY`。不会启动遥操、运动桥或重启相机。
+
+**这会移交现有采集数据、运行日志和 HTTPS 目录的所有权。此后统一以 `collector` 做日常采集，不再交替使用 `unitree` 直接运行这些入口。** 证书目录使用 700，日志文件使用 600；只给一个共享组写权限不足以支持这些操作。`unitree` 继续保有管理员权限，可以 `sudo -iu collector` 进入采集账号。
+
+代码/环境的所有权保留；通过命名 ACL 授予新账号只读权限。`.local` 允许创建证书备份并设置 sticky bit，保护已有的、由 unitree 管理的 SDK/安装目录不被新账号从父目录直接删除或改名。TeleImager 仅开放 `deps/teleimager/cam_config_client.yaml` 这个缓存文件的写权限。
+
+脚本针对当前固定部署路径和默认数据/日志位置；自定义位置、关键路径含符号链接、存在未由脚本创建的同名账号或 sudo 策略意外授权时会退出。首次配置中途失败时，新账号尚未设置密码；修正原因后可用相同用户名重跑。已有账号重跑不主动锁定其密码。维护时先结束采集；更新代码或依赖后可重跑权限配置及验证，恢复新文件所需的权限。
+
+权限备份位置会以 `COLLECTOR PERMISSION BACKUP ...` 打印，保存在项目 `.local/install/collector-permissions.XXXXXX/`，不向采集账号开放。备份针对当时已存在的路径，不包含后来产生的新文件，也不会自动撤销账号创建。只有确实需要回退、且已结束采集时，由管理员根据这份备份恢复权限；不要直接删除采集目录。
+
+### 15.2 新账号的启动与数据拉取
+
+管理员可先切换身份验收：
+
+```bash
+sudo -iu collector
+export PICO_G1D_PYTHON=/home/unitree/miniconda3/envs/pico_g1d/bin/python
+cd /home/unitree/Proj/Proj_PICO_G1-D
+bash deploy/run_pc2_base.sh --camera-only
+```
+
+采集人员实际使用自己的 `collector` 密码登录 PC2，或从主机 `ssh collector@PC2当前IP`，不需要 unitree 密码。每个新终端设置上述 `PICO_G1D_PYTHON`，再进入项目目录；无需创建或激活另一个 Conda 环境。画面测试正常后退出测试，使用原来的 `record_pc2.sh` 命令。证书自动检查、更新和 L3 录制流程不变。
+
+数据仍在 `/home/unitree/Proj/Proj_PICO_G1-D/.local/recording_spool/`，配置路径没有迁移。主机拉取时改用新用户名，其他路径保持不变，例如：
+
+```bash
+bash deploy/fetch_pc2_recordings.sh \
+  --host collector@PC2当前IP \
+  --destination /home/lab209/Datasets/G1D_Lab/raw
+```
+
+上例保留 PC2 源数据；只有明确需要校验后删除源数据时才加 `--delete-after-verify`。本地开发机上的测试模拟账号/密码操作并在临时目录验证真实 ACL，不会创建真实系统账号；PC2 上仍需完成上述身份检查、预览和一条实际录制的验收。
+
+## 16. 资料与验证边界
 
 本项目仅保留 README.md 和 PROJECT_GUIDE.md 两份 Markdown 文档。README 提供日常入口，本文集中说明首次部署、按键、配置、录制、传输与恢复。旧分阶段部署说明已移除。
 

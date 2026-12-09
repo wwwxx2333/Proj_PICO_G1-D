@@ -12,6 +12,7 @@ STREAM_PATHS = {
     'arm_state': 'observations/robot/arms.jsonl',
     'hand_state': 'observations/robot/hands.jsonl',
     'body_state': 'observations/robot/body.jsonl',
+    'base_feedback': 'observations/robot/base_feedback.jsonl',
     'hand_output': 'actions/hands.jsonl',
     'arm_dynamics': 'observations/robot/arm_dynamics.jsonl',
     'hand_dynamics': 'observations/robot/hand_dynamics.jsonl',

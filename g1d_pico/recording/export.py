@@ -15,6 +15,7 @@ from .annotations import active_intervals, load_annotations, time_bounds
 from .dataset import load_dataset_settings
 from .layout import ARTIFACTS, Layout
 from .quality import finite, vector_valid
+from .base_feedback import source_quality
 from .recovery import rows, json_object
 from .storage import encode, pretty, safe_file, sha256, verify_episode
 
@@ -72,7 +73,22 @@ def add_event(index, event):
         return
     # Acquisition timestamp and availability timestamp are deliberately distinct.
     put = lambda name, t, value: index.put(name,t,received,value)
-    if stream == 'control_cycle':
+    if stream == 'base_feedback':
+        quality = source_quality(data, received, event.get('quality', {}).get('max_source_age_s', .25))
+        # Optional observations retain their own DDS receipt time. Never use
+        # source ROS wall stamps as PC2 monotonic time or overwrite action_base.
+        for channel, key, validity in (
+                ('base_odometry', 'odometry', 'odometry_pose'),
+                ('base_localization', 'localization', 'localization'),
+                ('base_velocity', 'odometry', 'velocity')):
+            sample = data.get(key)
+            if not isinstance(sample, dict):
+                continue
+            status = quality[validity]
+            put(channel, sample.get('received_monotonic_s'), {
+                **sample, 'feedback_quality': status, '_valid': status['valid'],
+                'physical_measurement_verified': False})
+    elif stream == 'control_cycle':
         put('operator', emitted, {'armed':data.get('armed'), 'homing':data.get('homing'),
             'pico_fresh':data.get('pico_fresh'), 'arm_status':data.get('arm_status'),
             'hand_status':data.get('hand_status'), 'right_y_mode':data.get('right_y_mode'),
@@ -193,7 +209,8 @@ def export_episode(episode, output_root, annotations=None, notice=print):
             try:
                 build_index(index,episode,layout)
                 observation_names,action_names=required_channels(index,metadata)
-                optional=sorted(n for n in index.names if n.endswith('_dynamics'))
+                optional=sorted(n for n in index.names if n.endswith('_dynamics') or n in
+                                ('base_odometry', 'base_localization', 'base_velocity'))
                 reviewed=labels['review_status']=='accepted' and labels['task_success'] is True
                 recovered='recovery' in manifest or 'recovered_from' in metadata
                 gap=settings['export_max_gap_s']
@@ -265,6 +282,8 @@ def export_episode(episode, output_root, annotations=None, notice=print):
                      'column_height':'m','column_command':'normalized SDK HeightAdjust input',
                      'vx':'m/s','yaw_rate':'rad/s'},
             'frames':'head JPEG remains concatenated stereo; time is receive time, not exposure',
+            'base_feedback_channels_present':[n for n in optional if n.startswith('base_')],
+            'base_feedback_semantics':'Optional raw reported feedback, aligned by PC2 DDS receipt. Source clocks, sensor semantics and map transforms are unverified; empty velocity frame means valid=false. Required training dimensions unchanged.',
             'base_world_pose_available':False,'camera_hardware_sync':False}
         (destination/'schema.json').write_bytes(pretty(description))
         (destination/'quality.json').write_bytes(pretty({'samples':samples,'eligible_samples':eligible,

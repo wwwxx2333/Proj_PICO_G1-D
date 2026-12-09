@@ -1,6 +1,7 @@
 """Observation quality only: never changes control freshness or robot commands."""
 from collections import Counter
 import math
+from .base_feedback import BaseFeedbackSummary, source_quality
 
 
 def finite(value):
@@ -25,7 +26,9 @@ def event_quality(event, max_age=.25):
     when = event.get('recorder_received_monotonic_s', event.get('emitted_monotonic_s'))
     stream = event.get('stream')
     sources = {}
-    if stream in ('arm_state', 'hand_state', 'arm_dynamics', 'hand_dynamics'):
+    if stream == 'base_feedback':
+        sources = source_quality(data, when, max_age)
+    elif stream in ('arm_state', 'hand_state', 'arm_dynamics', 'hand_dynamics'):
         source = age_status(state.get('received_at'), when, max_age)
         size = 14 if stream.startswith('arm_') else 7
         source['position_valid'] = vector_valid(state.get('q'), size)
@@ -55,10 +58,12 @@ class QualitySummary:
         self.invalid = Counter()
         self.max_age = {}
         self.invalid_fields = Counter()
+        self.base_feedback = BaseFeedbackSummary()
 
     def observe(self, event):
         stream = event['stream']
         self.rows[stream] += 1
+        self.base_feedback.observe(event)
         for source, status in event.get('quality', {}).get('sources', {}).items():
             name = stream + '/' + source
             self.invalid[name] += not status['valid']
@@ -75,7 +80,9 @@ class QualitySummary:
                 'max_source_age_s': self.max_age,
                 'nonfinite_or_missing_dynamics_rows': dict(self.invalid_fields),
                 'joint_dynamics_received': {s: self.rows[s] > 0 for s in ('arm_dynamics', 'hand_dynamics')},
-                'base_localization_available': False,
+                'base_localization_available': self.base_feedback.sources.get('localization', {}).get('pose_message_valid_rows', 0) > 0,
+                'base_velocity_message_available': self.base_feedback.sources.get('odometry', {}).get('velocity_message_valid_rows', 0) > 0,
+                'base_feedback': self.base_feedback.report(),
                 'camera_exposure_timestamps_available': False,
                 'task_outcome': 'unreviewed',
                 'note': 'Transport validity is not proof of task success or calibrated physical accuracy.'}

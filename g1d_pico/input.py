@@ -1,10 +1,13 @@
 """TeleVuer adapter with an actual controller-event timestamp."""
 
 from dataclasses import dataclass
+from io import BytesIO
 import math
 from multiprocessing import Array
+import os
 import time
 import numpy as np
+from PIL import Image
 
 from televuer.televuer import TeleVuer
 from .arm_math import rigid_pose
@@ -59,11 +62,36 @@ class FreshTeleVuer(TeleVuer):
     """
 
     def __init__(self, **kwargs):
+        # Pillow's first JPEG save also lazily imports PNG/fractions. Finish
+        # those imports in the parent: TeleVuer forks while camera/logging
+        # threads may be importing, and their locks stay held in the child.
+        with BytesIO() as buffer, Image.new("RGB", (1, 1)) as image:
+            image.save(buffer, format="JPEG")
+        if os.getenv("PICO_G1D_WEB_TRACE") == "1":
+            print("WEB IMAGE READY: JPEG encoder initialized before web-process start.", flush=True)
         # Must exist before TeleVuer starts its child process.
         self._stick_snapshot = Array("d", 10, lock=True)
         self._pose_snapshot = Array("d", 37, lock=True)
         self._head_snapshot = Array("d", 17, lock=True)
         super().__init__(use_hand_tracking=False, **kwargs)
+
+    def _vuer_run(self):
+        # Opt in on PC2 when HTTPS stops responding. The watchdog is created in
+        # the web child, after fork, and can dump Python stacks even when its
+        # asyncio loop is blocked. Never send diagnostic signals to arbitrary
+        # processes that happen to own port 8012.
+        if os.getenv("PICO_G1D_WEB_TRACE") != "1":
+            return super()._vuer_run()
+        import faulthandler
+
+        faulthandler.enable()
+        print(f"WEB TRACE enabled: pid={os.getpid()}, parent={os.getppid()}; "
+              "Python thread stacks follow every 10s (including while healthy).", flush=True)
+        faulthandler.dump_traceback_later(10, repeat=True)
+        try:
+            return super()._vuer_run()
+        finally:
+            faulthandler.cancel_dump_traceback_later()
 
     async def on_cam_move(self, event, session, fps=60):
         await super().on_cam_move(event, session, fps=fps)

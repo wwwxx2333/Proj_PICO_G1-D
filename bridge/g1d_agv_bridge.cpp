@@ -3,6 +3,7 @@
 #include "g1d_lift_guard.hpp"
 #include "g1d_agv_command.hpp"
 #include "g1d_recording.hpp"
+#include "g1d_base_feedback.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -99,6 +100,7 @@ int main(int argc, char* argv[]) {
     height_subscriber->InitChannel(OnHeight, 1);
 
     g1d::RecordingSink recording;
+    g1d::base_feedback::Observer base_feedback(recording.enabled());
     Command latest;
     int64_t last_input_ms = 0;
     int64_t last_send_ms = 0;
@@ -208,6 +210,7 @@ int main(int argc, char* argv[]) {
                     << ",\"base_world_pose\":null,\"base_measured_velocity\":null}";
                 recording.Send("agv_state_action", row.str(), NowMs()/1000.0);
             } catch (...) { /* Recording cannot change control behavior. */ }
+            base_feedback.Record(recording);
         }
         if (trace_enabled && now - last_trace_ms >= 500) {
             std::cerr << "AGV TRACE mode=" << mode_text
